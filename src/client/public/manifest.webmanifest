@@ -1,0 +1,11 @@
+{
+  "name": "Daymark Pocket Notebook",
+  "short_name": "Daymark",
+  "description": "Good ideas travel. Notes saved on your device, synced when you reconnect.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#eeeadd",
+  "theme_color": "#eeeadd",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
