@@ -243,4 +243,30 @@ describe('HTTP boundary', () => {
     expect(other.json().records).toHaveLength(3);
     await app.close();
   });
+  it('does not accept the local dev origin on a hosted notebook', async () => {
+    const app = await createApp(open(), 'https://notes.example');
+    try {
+      const result = await app.inject({
+        url: '/api/notes',
+        headers: { origin: 'http://127.0.0.1:5182', 'x-notebook-key': 'a'.repeat(64) },
+      });
+      expect(result.statusCode).toBe(403);
+    } finally {
+      await app.close();
+    }
+  });
+  it('replays an other-device edit even after a later change', () => {
+    const store = open();
+    const { note, version } = store.snapshot('alpha')[0];
+    const key = randomUUID();
+    const first = store.demoEdit('alpha', note.id, version, key);
+    store.apply('alpha', {
+      operationId: randomUUID(),
+      note,
+      expectedVersion: first.record.version,
+    });
+    expect(store.demoEdit('alpha', note.id, version, key)).toEqual({ ...first, replayed: true });
+    expect(() => store.demoEdit('alpha', note.id, version + 1, key)).toThrow('different edit');
+    expect(store.snapshot('alpha')[0].version).toBe(version + 2);
+  });
 });

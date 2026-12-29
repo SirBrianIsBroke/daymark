@@ -10,20 +10,30 @@ import { NotebookStore, DomainError, mutationSchema } from './store.js';
 export async function createApp(store: NotebookStore, origin = 'http://127.0.0.1:5181') {
   const app = Fastify({ logger: false, bodyLimit: 48000 });
   await app.register(rateLimit, { max: 180, timeWindow: '1 minute' });
+  const allowedOrigins = new Set([origin]);
+  if (origin.startsWith('http://127.0.0.1:')) allowedOrigins.add('http://127.0.0.1:5182');
   app.addHook('onRequest', async (request, reply) => {
     reply
       .header('X-Content-Type-Options', 'nosniff')
       .header('Referrer-Policy', 'no-referrer')
       .header('X-Frame-Options', 'DENY');
-    if (request.url.startsWith('/api/')) reply.header('Cache-Control', 'no-store');
-    if (request.method !== 'GET' && request.method !== 'HEAD') {
-      const source = request.headers.origin;
+    if (!request.routeOptions.url?.startsWith('/api/')) return;
+    reply.header('Cache-Control', 'no-store');
+    reply.header('Cross-Origin-Resource-Policy', 'same-origin');
+    const originHeader = request.headers.origin;
+    const site = request.headers['sec-fetch-site'];
+    if (
+      (originHeader !== undefined && !allowedOrigins.has(originHeader)) ||
+      site === 'cross-site' ||
+      (site === 'same-site' && !originHeader)
+    ) {
+      return reply.code(403).send({ message: 'Use a same-origin request.' });
+    }
+    if (request.method === 'POST') {
       if (
-        (source && ![origin, 'http://127.0.0.1:5182'].includes(source)) ||
-        request.headers['sec-fetch-site'] === 'cross-site'
+        request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase() !==
+        'application/json'
       )
-        return reply.code(403).send({ message: 'This notebook does not accept cross-site edits.' });
-      if (!request.headers['content-type']?.startsWith('application/json'))
         return reply.code(415).send({ message: 'Send this edit as JSON.' });
     }
   });

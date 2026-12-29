@@ -1,13 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import {
-  shelves,
-  type Mutation,
-  type Note,
-  type Receipt,
-  type RemoteNote,
-} from '../shared/types.js';
+import { shelves, type Mutation, type Receipt, type RemoteNote } from '../shared/types.js';
 import { starterNotes } from '../shared/seed.js';
 
 export const noteSchema = z
@@ -94,7 +88,21 @@ export class NotebookStore {
     });
   }
   apply(owner: string, input: Mutation): Receipt {
-    const command = mutationSchema.parse(input);
+    return this.commit(owner, mutationSchema.parse(input));
+  }
+
+  demoEdit(owner: string, id: string, expectedVersion: number, operationId: string): Receipt {
+    return this.commit(owner, {
+      id: z.uuid().parse(id),
+      expectedVersion: z.int().positive().parse(expectedVersion),
+      operationId: z.uuid().parse(operationId),
+    });
+  }
+
+  private commit(
+    owner: string,
+    command: Mutation | { id: string; operationId: string; expectedVersion: number },
+  ): Receipt {
     const fingerprint = createHash('sha256').update(JSON.stringify(command)).digest('hex');
     return this.transaction(() => {
       this.ensure(owner);
@@ -106,14 +114,22 @@ export class NotebookStore {
           throw new DomainError(409, 'This retry key belongs to a different edit.');
         return { ...JSON.parse(String(prior.receipt)), replayed: true };
       }
-      const current = this.read(owner, command.note.id);
+      const current = this.read(owner, 'note' in command ? command.note.id : command.id);
+      if (!('note' in command) && !current) throw new DomainError(404, 'Note not found.');
       if ((current?.version ?? 0) !== command.expectedVersion)
         throw new DomainError(
           409,
           'Two versions of this note need a little attention.',
           current ?? undefined,
         );
-      if (!current && command.note.deleted)
+      const note =
+        'note' in command
+          ? command.note
+          : noteSchema.parse({
+              ...current?.note,
+              body: `${current?.note.body}\n\nA thought from the other device: leave room for the unexpected.`,
+            });
+      if (!current && note.deleted)
         throw new DomainError(422, 'There is no synced note to delete.');
       if (
         !current &&
@@ -128,7 +144,7 @@ export class NotebookStore {
       const receipt: Receipt = {
         operationId: command.operationId,
         record: {
-          note: command.note,
+          note,
           version: (current?.version ?? 0) + 1,
           updatedAt: new Date().toISOString(),
         },
@@ -140,14 +156,5 @@ export class NotebookStore {
         .run(owner, command.operationId, fingerprint, JSON.stringify(receipt));
       return receipt;
     });
-  }
-  demoEdit(owner: string, id: string, expectedVersion: number, operationId: string): Receipt {
-    const current = this.snapshot(owner).find((item) => item.note.id === id);
-    if (!current) throw new DomainError(404, 'Note not found.');
-    const note: Note = {
-      ...current.note,
-      body: `${current.note.body}\n\nA thought from the other device: leave room for the unexpected.`,
-    };
-    return this.apply(owner, { operationId, expectedVersion, note });
   }
 }
